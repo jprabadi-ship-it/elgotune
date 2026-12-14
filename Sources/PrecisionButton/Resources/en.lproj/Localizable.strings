@@ -262,3 +262,4 @@
 "ダウンロードしたアプリの版が一致しません（%@）" = "The downloaded app has an unexpected version (%@)";
 "%@ に書き込めません" = "Cannot write to %@";
 "%@ が失敗しました: %@" = "%@ failed: %@";
+"トラックボールの操作を検知したため、すぐに問い合わせます" = "Trackball activity seen; asking it right away";

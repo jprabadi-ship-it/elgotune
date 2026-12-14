@@ -9,8 +9,12 @@ final class MouseButtonMonitor: @unchecked Sendable {
     /// A button we believe is diverted over HID++ arrived here as a plain
     /// system event, which means the device forgot the diversion.
     var onLostDiversion: (() -> Void)?
+    /// A Logitech pointer moved after a pause, or while none is identified.
+    var onTrackballActivity: (() -> Void)?
     var onLog: ((String) -> Void)?
 
+    private var trackballServices: Set<UInt64> = []
+    private var activityGate = TrackballActivityGate()
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var tapThread: Thread?
@@ -63,6 +67,18 @@ final class MouseButtonMonitor: @unchecked Sendable {
     func setDeviceFilters(_ filters: [ButtonSource: Set<UInt64>]) {
         lock.lock()
         deviceFilters = filters
+        lock.unlock()
+    }
+
+    func setTrackballServices(_ ids: Set<UInt64>) {
+        lock.lock()
+        trackballServices = ids
+        lock.unlock()
+    }
+
+    func setAwaitingTrackball(_ awaiting: Bool) {
+        lock.lock()
+        activityGate.awaitingDevice = awaiting
         lock.unlock()
     }
 
@@ -197,6 +213,13 @@ final class MouseButtonMonitor: @unchecked Sendable {
         if event.getIntegerValueField(.eventSourceUserData) == SyntheticEvent.marker {
             return Unmanaged.passUnretained(event)
         }
+
+        let sender = PointerDevices.sender(of: event)
+        lock.lock()
+        let trackballWoke = trackballServices.contains(sender)
+            && activityGate.shouldReport(at: Double(started) / 1_000_000_000)
+        lock.unlock()
+        if trackballWoke { onTrackballActivity?() }
 
         if type == .scrollWheel {
             lock.lock()

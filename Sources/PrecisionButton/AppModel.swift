@@ -100,6 +100,7 @@ final class AppModel: ObservableObject {
     private var lastDiversionRefresh = Date.distantPast
     private var lastRescan = Date.distantPast
     private var lastEmptyProbe = Date.distantPast
+    private var didLogActivityProbe = false
 
     private static let directionalCooldownMilliseconds: Double = 350
     private static let healthCheckSeconds: Double = 5
@@ -282,6 +283,8 @@ final class AppModel: ObservableObject {
                 guard let self else { return }
                 let previous = self.availableSources
                 self.devices = devices
+                self.mouse.setAwaitingTrackball(devices.isEmpty)
+                if !devices.isEmpty { self.didLogActivityProbe = false }
                 // The Rescan button empties this list before refilling it. Applying on
                 // that transient would rewrite the pointer resolution twice
                 // every five minutes, and each write jolts the cursor.
@@ -325,6 +328,22 @@ final class AppModel: ObservableObject {
         }
         mouse.onMotion = { [weak self] source, dx, dy in
             Task { @MainActor in self?.handleMotion(source: source, deltaX: dx, deltaY: dy) }
+        }
+        // Waiting for the next timed probe left the tilts dead for up to 15
+        // seconds after the trackball was first touched.
+        mouse.onTrackballActivity = { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                if self.devices.isEmpty {
+                    if !self.didLogActivityProbe {
+                        self.didLogActivityProbe = true
+                        self.appendLog(L("トラックボールの操作を検知したため、すぐに問い合わせます"))
+                    }
+                    self.hid.probeWhileEmpty()
+                } else {
+                    self.hid.refreshDiversion()
+                }
+            }
         }
         mouse.onLog = { [weak self] line in
             Task { @MainActor in self?.appendLog(line) }
@@ -585,6 +604,7 @@ final class AppModel: ObservableObject {
     /// Service IDs change on every reconnect, so the tap's filters are rebuilt
     /// whenever the set differs.
     private func refreshScopedDevices() {
+        mouse.setTrackballServices(PointerDevices.logitechServiceIDs())
         var found: [DeviceScope: Set<UInt64>] = [:]
         for scope in DeviceScope.allCases {
             if let ids = PointerDevices.serviceIDs(for: scope) { found[scope] = ids }

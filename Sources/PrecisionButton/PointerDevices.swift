@@ -46,15 +46,20 @@ enum PointerDevices {
     /// Empty when the device is not connected; nil for `.all`.
     static func serviceIDs(for scope: DeviceScope) -> Set<UInt64>? {
         guard let identities = scope.identities else { return nil }
+        return serviceIDs(matching: identities.map { ["VendorID": $0.vendorID, "ProductID": $0.productID] })
+    }
+
+    /// Every Logitech pointer, receivers included. Which trackball sits behind
+    /// a receiver is not known from here, only that something moved on it.
+    static func logitechServiceIDs() -> Set<UInt64> {
+        serviceIDs(matching: [["VendorID": 0x046D]])
+    }
+
+    private static func serviceIDs(matching identities: [[String: Int]]) -> Set<UInt64> {
         var ids: Set<UInt64> = []
         for identity in identities {
             let matching = IOServiceMatching("IOHIDEventService") as NSMutableDictionary
-            matching[kIOPropertyMatchKey] = [
-                "VendorID": identity.vendorID,
-                "ProductID": identity.productID,
-                "PrimaryUsagePage": 1,
-                "PrimaryUsage": 2
-            ]
+            matching[kIOPropertyMatchKey] = identity.merging(["PrimaryUsagePage": 1, "PrimaryUsage": 2]) { $1 }
             var iterator: io_iterator_t = 0
             guard IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) == KERN_SUCCESS else { continue }
             while case let service = IOIteratorNext(iterator), service != 0 {
@@ -65,5 +70,30 @@ enum PointerDevices {
             IOObjectRelease(iterator)
         }
         return ids
+    }
+}
+
+/// Decides when trackball activity is worth acting on.
+///
+/// A trackball that sleeps answers nothing, and the receiver does not say
+/// when it wakes. Its own pointer events do: the first one after a pause, or
+/// any while no trackball has been identified yet, is the moment to ask.
+struct TrackballActivityGate {
+    /// A pause this long may have been a sleep, which can drop the diversion.
+    static let idleSeconds: Double = 30
+    /// While nothing is identified, how often activity may trigger a question.
+    static let awaitingIntervalSeconds: Double = 1
+
+    var awaitingDevice = true
+    private var lastActivity: Double?
+    private var lastReport: Double?
+
+    mutating func shouldReport(at now: Double) -> Bool {
+        let pause = lastActivity.map { now - $0 } ?? .infinity
+        lastActivity = now
+        let sinceReport = lastReport.map { now - $0 } ?? .infinity
+        guard awaitingDevice ? sinceReport >= Self.awaitingIntervalSeconds : pause >= Self.idleSeconds else { return false }
+        lastReport = now
+        return true
     }
 }
